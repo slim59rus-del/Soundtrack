@@ -9,13 +9,17 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="Music Transcriber"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true"
-        tools:replace="android:theme">
+        tools:replace="android:allowBackup,android:label,android:theme">
 
         <activity
             android:name=".MainActivity"
