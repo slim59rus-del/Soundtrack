@@ -1,9 +1,13 @@
 package com.example.musictranscriber
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,8 +28,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
@@ -53,6 +59,9 @@ fun TranscriberScreen() {
     var serverUrl by remember {
         mutableStateOf(prefs.getString("server_url", "https://2na.am") ?: "")
     }
+    var currentTaskId by remember {
+        mutableStateOf(prefs.getString("last_task_id", "") ?: "")
+    }
     var useDemucs by remember { mutableStateOf(true) }
     var isRecording by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
@@ -61,6 +70,40 @@ fun TranscriberScreen() {
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val recorder = remember { AudioRecorder(context) }
+
+    suspend fun pollTaskStatus(service: MusicApiService, taskId: String) {
+        isLoading = true
+        while (true) {
+            delay(5000)
+            try {
+                val statusResp = service.getStatus(taskId)
+                statusText = statusResp.progress ?: "Обработка..."
+
+                if (statusResp.status == "completed" && statusResp.result != null) {
+                    resultData = statusResp.result
+                    statusText = "Готово! Язык: ${statusResp.result.language ?: "?"}, Темп: ${statusResp.result.bpm ?: 120} BPM"
+                    prefs.edit().remove("last_task_id").apply()
+                    break
+                } else if (statusResp.status == "error") {
+                    statusText = statusResp.progress ?: "Ошибка на сервере"
+                    prefs.edit().remove("last_task_id").apply()
+                    break
+                }
+            } catch (netErr: Exception) {
+                statusText = "Связь прервалась, переподключаюсь..."
+            }
+        }
+        isLoading = false
+    }
+
+    // Автоматически подхватываем незавершенную задачу при повторном открытии приложения
+    LaunchedEffect(Unit) {
+        if (currentTaskId.isNotEmpty() && serverUrl.startsWith("http")) {
+            statusText = "Восстановление соединения с задачей..."
+            val service = ApiClient.createService(serverUrl.trim())
+            pollTaskStatus(service, currentTaskId)
+        }
+    }
     fun sendFileForAnalysis(file: File) {
         if (!serverUrl.startsWith("http")) {
             Toast.makeText(context, "Укажите корректный URL сервера", Toast.LENGTH_SHORT).show()
@@ -77,31 +120,36 @@ fun TranscriberScreen() {
                 val demucsBody = useDemucs.toString().toRequestBody("text/plain".toMediaTypeOrNull())
 
                 val initResponse = service.analyzeAudio(filePart, demucsBody)
-                val taskId = initResponse.task_id
+                currentTaskId = initResponse.task_id
+                prefs.edit().putString("last_task_id", currentTaskId).apply()
+
                 statusText = "Файл принят, запуск обработки..."
-
-                while (true) {
-                    delay(5000)
-                    try {
-                        val statusResp = service.getStatus(taskId)
-                        statusText = statusResp.progress ?: "Обработка..."
-
-                        if (statusResp.status == "completed" && statusResp.result != null) {
-                            resultData = statusResp.result
-                            statusText = "Готово! Язык вокала: ${statusResp.result.language ?: "не определен"}"
-                            break
-                        } else if (statusResp.status == "error") {
-                            statusText = statusResp.progress ?: "Ошибка на сервере"
-                            break
-                        }
-                    } catch (netErr: Exception) {
-                        statusText = "Связь прервалась, переподключаюсь..."
-                    }
-                }
+                pollTaskStatus(service, currentTaskId)
             } catch (e: Exception) {
                 statusText = "Ошибка отправки: ${e.localizedMessage}"
-            } finally {
                 isLoading = false
+            }
+        }
+    }
+
+    fun downloadGp5File(taskId: String) {
+        scope.launch {
+            try {
+                Toast.makeText(context, "Скачивание файла .gp5...", Toast.LENGTH_SHORT).show()
+                val service = ApiClient.createService(serverUrl.trim())
+                val body = service.downloadGp5(taskId)
+                val fileName = "tab_${taskId.take(6)}.gp5"
+
+                val saved = withContext(Dispatchers.IO) {
+                    saveBytesToDownloads(context, fileName, body.bytes())
+                }
+                if (saved) {
+                    Toast.makeText(context, "Сохранено в Загрузки: $fileName", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Ошибка скачивания GP5: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -242,6 +290,17 @@ fun TranscriberScreen() {
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 } else {
+                    val tId = data.task_id ?: currentTaskId
+                    if (tId.isNotEmpty()) {
+                        Button(
+                            onClick = { downloadGp5File(tId) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Скачать .GP5 (Guitar Pro 5/6/7)")
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
                     Text("Гитарная табулатура (фрагмент):", fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(
@@ -292,5 +351,32 @@ fun copyUriToTempFile(context: Context, uri: Uri): File? {
         tempFile
     } catch (e: Exception) {
         null
+    }
+}
+
+fun saveBytesToDownloads(context: Context, fileName: String, bytes: ByteArray): Boolean {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } else {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, fileName)
+            FileOutputStream(file).use { it.write(bytes) }
+            true
+        }
+    } catch (e: Exception) {
+        false
     }
 }
