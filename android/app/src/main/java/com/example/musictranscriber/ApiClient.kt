@@ -5,7 +5,6 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
@@ -16,7 +15,18 @@ import retrofit2.http.Path
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+data class InitTaskResponse(
+    val task_id: String
+)
+
+data class TaskStatusResponse(
+    val status: String,
+    val progress: String?,
+    val result: AnalyzeResponse?
+)
+
 data class ChordItem(val time: Double, val chord: String)
+
 data class LyricLine(
     val start: Double,
     val end: Double,
@@ -24,6 +34,7 @@ data class LyricLine(
     val text: String,
     val formatted: String
 )
+
 data class NoteItem(
     val time: Double,
     val duration: Double,
@@ -32,6 +43,7 @@ data class NoteItem(
     val string_idx: Int,
     val fret: Int
 )
+
 data class AnalyzeResponse(
     val language: String?,
     val chords_timeline: List<ChordItem>?,
@@ -41,24 +53,18 @@ data class AnalyzeResponse(
     val bass_notes: List<NoteItem>?
 )
 
-data class TaskCreatedResponse(val task_id: String)
-
-data class TaskStatusResponse(
-    val status: String,
-    val progress: String?,
-    val result: AnalyzeResponse?
-)
-
 interface MusicApiService {
     @Multipart
     @POST("analyze")
-    suspend fun startAnalysis(
+    suspend fun analyzeAudio(
         @Part file: MultipartBody.Part,
         @Part("use_demucs") useDemucs: RequestBody
-    ): TaskCreatedResponse
+    ): InitTaskResponse
 
-    @GET("status/{taskId}")
-    suspend fun getStatus(@Path("taskId") taskId: String): TaskStatusResponse
+    @GET("status/{task_id}")
+    suspend fun getStatus(
+        @Path("task_id") taskId: String
+    ): TaskStatusResponse
 }
 
 object ApiClient {
@@ -81,9 +87,5 @@ object ApiClient {
     fun prepareFilePart(file: File): MultipartBody.Part {
         val requestFile = file.asRequestBody("audio/*".toMediaTypeOrNull())
         return MultipartBody.Part.createFormData("file", file.name, requestFile)
-    }
-
-    fun prepareBooleanPart(value: Boolean): RequestBody {
-        return value.toString().toRequestBody("text/plain".toMediaTypeOrNull())
     }
 }
