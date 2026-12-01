@@ -5,6 +5,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.ResponseBody
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
@@ -12,6 +13,7 @@ import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -45,6 +47,8 @@ data class NoteItem(
 )
 
 data class AnalyzeResponse(
+    val task_id: String?,
+    val bpm: Int?,
     val language: String?,
     val chords_timeline: List<ChordItem>?,
     val lyrics_with_chords: List<LyricLine>?,
@@ -65,6 +69,12 @@ interface MusicApiService {
     suspend fun getStatus(
         @Path("task_id") taskId: String
     ): TaskStatusResponse
+
+    @Streaming
+    @GET("download_gp5/{task_id}")
+    suspend fun downloadGp5(
+        @Path("task_id") taskId: String
+    ): ResponseBody
 }
 
 object ApiClient {
