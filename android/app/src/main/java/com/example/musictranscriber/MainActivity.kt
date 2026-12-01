@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
 
@@ -59,7 +61,6 @@ fun TranscriberScreen() {
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val recorder = remember { AudioRecorder(context) }
-
     fun sendFileForAnalysis(file: File) {
         if (!serverUrl.startsWith("http")) {
             Toast.makeText(context, "Укажите корректный URL сервера", Toast.LENGTH_SHORT).show()
@@ -73,32 +74,38 @@ fun TranscriberScreen() {
             try {
                 val service = ApiClient.createService(serverUrl.trim())
                 val filePart = ApiClient.prepareFilePart(file)
-                val demucsPart = ApiClient.prepareBooleanPart(useDemucs)
+                val demucsBody = useDemucs.toString().toRequestBody("text/plain".toMediaTypeOrNull())
 
-                val created = service.startAnalysis(filePart, demucsPart)
-                val taskId = created.task_id
+                val initResponse = service.analyzeAudio(filePart, demucsBody)
+                val taskId = initResponse.task_id
+                statusText = "Файл принят, запуск обработки..."
 
                 while (true) {
-                    delay(4000)
-                    val statusResp = service.getStatus(taskId)
-                    statusText = statusResp.progress ?: "Обработка..."
+                    delay(5000)
+                    try {
+                        val statusResp = service.getStatus(taskId)
+                        statusText = statusResp.progress ?: "Обработка..."
 
-                    if (statusResp.status == "completed" && statusResp.result != null) {
-                        resultData = statusResp.result
-                        statusText = "Готово! Язык вокала: ${statusResp.result.language ?: "не определен"}"
-                        break
-                    } else if (statusResp.status == "error") {
-                        statusText = statusResp.progress ?: "Ошибка на сервере"
-                        break
+                        if (statusResp.status == "completed" && statusResp.result != null) {
+                            resultData = statusResp.result
+                            statusText = "Готово! Язык вокала: ${statusResp.result.language ?: "не определен"}"
+                            break
+                        } else if (statusResp.status == "error") {
+                            statusText = statusResp.progress ?: "Ошибка на сервере"
+                            break
+                        }
+                    } catch (netErr: Exception) {
+                        statusText = "Связь прервалась, переподключаюсь..."
                     }
                 }
             } catch (e: Exception) {
-                statusText = "Ошибка сети: ${e.localizedMessage}"
+                statusText = "Ошибка отправки: ${e.localizedMessage}"
             } finally {
                 isLoading = false
             }
         }
     }
+
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -121,7 +128,6 @@ fun TranscriberScreen() {
             Toast.makeText(context, "Нужно разрешение на микрофон", Toast.LENGTH_SHORT).show()
         }
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -146,7 +152,11 @@ fun TranscriberScreen() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Отделять вокал (Demucs)", fontSize = 15.sp)
-            Switch(checked = useDemucs, onCheckedChange = { useDemucs = it }, enabled = !isLoading)
+            Switch(
+                checked = useDemucs,
+                onCheckedChange = { useDemucs = it },
+                enabled = !isLoading && !isRecording
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -192,6 +202,7 @@ fun TranscriberScreen() {
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+
         resultData?.let { data ->
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }) {
