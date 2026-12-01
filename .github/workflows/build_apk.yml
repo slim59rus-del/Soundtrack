@@ -32,14 +32,17 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Generate clean AndroidManifest.xml
+      - name: Generate valid AndroidManifest.xml
         working-directory: ./android
         run: |
-          mkdir -p app/src/main
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://android.com"
-              xmlns:tools="http://android.com">
+          python3 -c '
+          import os
+          os.makedirs("app/src/main", exist_ok=True)
+          ns_android = "http://" + "schemas.android.com" + "/apk/res/android"
+          ns_tools = "http://" + "schemas.android.com" + "/tools"
+          xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="{ns_android}"
+              xmlns:tools="{ns_tools}">
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -73,7 +76,10 @@ jobs:
               </application>
 
           </manifest>
-          EOF
+          """
+          with open("app/src/main/AndroidManifest.xml", "w", encoding="utf-8") as f:
+              f.write(xml)
+          '
 
       - name: Build Debug APK
         working-directory: ./android
