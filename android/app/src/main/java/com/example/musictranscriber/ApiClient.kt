@@ -1,3 +1,5 @@
+package com.example.musictranscriber
+
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -9,7 +11,7 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 object ApiClient {
-    const val DEFAULT_BASE_URL = "https://2na.am"
+    const val DEFAULT_BASE_URL = "https://lmseoy-91-79-127-216.a.2na.am"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
