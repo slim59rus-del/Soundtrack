@@ -1,3 +1,5 @@
+package com.example.musictranscriber
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -6,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,12 +36,24 @@ import java.io.FileOutputStream
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    MusicTranscriberScreen()
+        try {
+            setContent {
+                MaterialTheme {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        MusicTranscriberScreen()
+                    }
                 }
             }
+        } catch (e: Throwable) {
+            val tv = TextView(this).apply {
+                text = "Ошибка запуска:\n${e.stackTraceToString()}"
+                setPadding(32, 64, 32, 32)
+                setTextIsSelectable(true)
+            }
+            setContentView(ScrollView(this).apply { addView(tv) })
         }
     }
 }
@@ -72,7 +88,6 @@ fun MusicTranscriberScreen() {
 
     var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordedFile by remember { mutableStateOf<File?>(null) }
-
     fun checkServerNow() {
         scope.launch {
             serverPingStatus = "Проверка..."
@@ -161,6 +176,7 @@ fun MusicTranscriberScreen() {
             pollTaskStatus(activeTaskId)
         }
     }
+
     fun startUpload(file: File) {
         prefs.edit().putString("server_url", serverUrl).apply()
         scope.launch {
@@ -201,7 +217,6 @@ fun MusicTranscriberScreen() {
             Toast.makeText(context, "Доступ к микрофону получен, нажмите еще раз", Toast.LENGTH_SHORT).show()
         }
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
