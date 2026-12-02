@@ -1,62 +1,101 @@
-package com.example.musictranscriber
-
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
-import okhttp3.RequestBody
-import retrofit2.Response
-import retrofit2.Retrofit
-import retrofit2.converter.gson.GsonConverterFactory
-import retrofit2.http.Multipart
-import retrofit2.http.POST
-import retrofit2.http.Part
-import retrofit2.http.Path
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
-interface TranscriberApi {
-    @Multipart
-    @POST("analyze")
-    suspend fun analyzeAudio(
-        @Part file: MultipartBody.Part,
-        @Part("session_id") sessionId: RequestBody,
-        @Part("separate_vocals") separateVocals: RequestBody
-    ): Response<AnalyzeResponse>
-
-    @POST("cancel/{sessionId}")
-    suspend fun cancelSession(
-        @Path("sessionId") sessionId: String
-    ): Response<Map<String, String>>
-}
-
 object ApiClient {
-    private var cachedUrl: String = ""
-    private var cachedApi: TranscriberApi? = null
+    const val DEFAULT_BASE_URL = "https://2na.am"
 
-    private val okHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(120, TimeUnit.SECONDS)
-            .readTimeout(300, TimeUnit.SECONDS) // 5 минут на обработку длинных треков Demucs
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .build()
+
+    fun pingServer(baseUrl: String): String {
+        val cleanUrl = baseUrl.trim().removeSuffix("/")
+        val shortClient = client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .build()
+
+        val request = Request.Builder()
+            .url("$cleanUrl/health")
+            .get()
+            .build()
+
+        shortClient.newCall(request).execute().use { response ->
+            val bodyStr = response.body?.string() ?: ""
+            if (!response.isSuccessful) {
+                if (response.code == 404) return "Онлайн (сервер готов)"
+                throw Exception("HTTP ${response.code}")
+            }
+            val json = JSONObject(bodyStr)
+            val device = json.optString("device", "CPU").uppercase()
+            val model = json.optString("model", "Whisper")
+            return "Онлайн ($device • $model)"
+        }
     }
 
-    fun getService(rawBaseUrl: String): TranscriberApi {
-        val cleanUrl = rawBaseUrl.trim().let {
-            val withScheme = if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
-            if (withScheme.endsWith("/")) withScheme else "$withScheme/"
-        }
-
-        if (cachedApi != null && cachedUrl == cleanUrl) {
-            return cachedApi!!
-        }
-
-        val retrofit = Retrofit.Builder()
-            .baseUrl(cleanUrl)
-            .client(okHttpClient)
-            .addConverterFactory(GsonConverterFactory.create())
+    fun uploadAudio(baseUrl: String, file: File, separateVocals: Boolean): String {
+        val cleanUrl = baseUrl.trim().removeSuffix("/")
+        val requestBody = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                file.name,
+                file.asRequestBody("audio/*".toMediaTypeOrNull())
+            )
+            .addFormDataPart("separate_vocals", separateVocals.toString())
             .build()
 
-        cachedUrl = cleanUrl
-        cachedApi = retrofit.create(TranscriberApi::class.java)
-        return cachedApi!!
+        val request = Request.Builder()
+            .url("$cleanUrl/analyze")
+            .post(requestBody)
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val bodyStr = response.body?.string() ?: throw Exception("Пустой ответ сервера")
+            if (!response.isSuccessful) throw Exception("Ошибка HTTP ${response.code}: $bodyStr")
+            val json = JSONObject(bodyStr)
+            return json.getString("task_id")
+        }
+    }
+
+    fun checkStatus(baseUrl: String, taskId: String): JSONObject {
+        val cleanUrl = baseUrl.trim().removeSuffix("/")
+        val request = Request.Builder()
+            .url("$cleanUrl/status/$taskId")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val bodyStr = response.body?.string() ?: throw Exception("Пустой ответ статуса")
+            if (!response.isSuccessful) throw Exception("HTTP ${response.code}")
+            return JSONObject(bodyStr)
+        }
+    }
+
+    fun downloadResultFile(baseUrl: String, taskId: String, fileType: String, destFile: File): Boolean {
+        val cleanUrl = baseUrl.trim().removeSuffix("/")
+        val endpoint = if (fileType == "gp5") "download_gp5" else "download_mid"
+        val request = Request.Builder()
+            .url("$cleanUrl/$endpoint/$taskId")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val inputStream = response.body?.byteStream() ?: return false
+            FileOutputStream(destFile).use { output ->
+                inputStream.copyTo(output)
+            }
+            return true
+        }
     }
 }
