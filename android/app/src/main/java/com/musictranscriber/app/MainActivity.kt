@@ -1,128 +1,265 @@
-@Composable
-fun ExportButtonsRow(onExportGp5: () -> Unit, onExportMidi: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Button(
-            onClick = onExportGp5,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(10.dp)
-        ) {
-            Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Guitar Pro (.gp5)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
+package com.musictranscriber.app
 
-        Button(
-            onClick = onExportMidi,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF6C00)),
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(10.dp)
-        ) {
-            Icon(Icons.Default.Piano, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("FL Studio (.mid)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-@Composable
-fun ChordsTabContent(res: AnalysisResponse) {
-    if (res.chords.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Аккорды не распознаны", color = Color.Gray)
-        }
-        return
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(res.chords) { item ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(8.dp)
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.musictranscriber.app.viewmodel.MainViewModel
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF64B5F6),
+                    secondary = Color(0xFF81C784),
+                    tertiary = Color(0xFFFFB74D),
+                    background = Color(0xFF121212),
+                    surface = Color(0xFF1E1E1E)
+                )
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
                 ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1fс — %.1fс", item.start, item.end),
-                        color = Color.Gray,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = item.chord,
-                        color = Color(0xFF64B5F6),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                    Text(
-                        text = "${(item.confidence * 100).toInt()}%",
-                        color = Color(0xFF81C784),
-                        fontSize = 12.sp
-                    )
+                    MusicTranscriberScreen()
                 }
             }
         }
     }
 }
-@Composable
-fun AsciiTabContent(res: AnalysisResponse) {
-    val verticalScroll = rememberScrollState()
-    val horizontalScroll = rememberScrollState()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 8.dp)
-            .background(Color(0xFF181818), RoundedCornerShape(10.dp))
-            .padding(12.dp)
-            .verticalScroll(verticalScroll)
-            .horizontalScroll(horizontalScroll)
-    ) {
-        Text(
-            text = res.asciiTab,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = Color(0xFFE0E0E0)
-        )
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LyricsTabContent(res: AnalysisResponse) {
-    if (res.lyrics.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Вокал / текст не обнаружен", color = Color.Gray)
+fun MusicTranscriberScreen(viewModel: MainViewModel = viewModel()) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.handleSelectedAudioUri(uri)
         }
-        return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(res.lyrics) { line ->
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startMicRecording()
+        } else {
+            Toast.makeText(context, "Нужно разрешение на запись с микрофона", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Music Transcriber AI", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Аккорды • Табы • Guitar Pro 5 • FL Studio", fontSize = 11.sp, color = Color.Gray)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(
-                        text = String.format(Locale.US, "[%.1fс — %.1fс]", line.start, line.end),
-                        color = Color(0xFFFFB74D),
-                        fontSize = 11.sp
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = state.serverUrl,
+                            onValueChange = { viewModel.updateServerUrl(it) },
+                            label = { Text("URL сервера (HF Space / VPS)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = { viewModel.checkServerHealth() },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
+                        ) {
+                            Icon(Icons.Default.WifiTethering, contentDescription = "Проверить")
+                        }
+                    }
+                    if (state.serverStatusMessage != null) {
+                        Text(
+                            text = state.serverStatusMessage!!,
+                            fontSize = 12.sp,
+                            color = if (state.serverStatusMessage!!.startsWith("Онлайн")) Color(0xFF81C784) else Color(0xFFE57373)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (state.isRecording) {
+                            viewModel.stopMicRecordingAndAnalyze()
+                        } else {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                viewModel.startMicRecording()
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    },
+                    enabled = !state.isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.isRecording) Color(0xFFE53935) else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.weight(1f).height(50.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (state.isRecording) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = null
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = line.text,
-                        color = Color.White,
-                        fontSize = 15.sp
+                        text = if (state.isRecording) {
+                            String.format(Locale.US, "Стоп (%02d:%02d)", state.recordingSeconds / 60, state.recordingSeconds % 60)
+                        } else {
+                            "Записать"
+                        },
+                        fontWeight = FontWeight.SemiBold
                     )
+                }
+
+                OutlinedButton(
+                    onClick = { audioPickerLauncher.launch("audio/*") },
+                    enabled = !state.isLoading && !state.isRecording,
+                    modifier = Modifier.weight(1f).height(50.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.AudioFile, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Выбрать MP3", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (state.isLoading) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(state.statusText, fontSize = 13.sp, color = Color.LightGray)
+                    }
+                }
+            } else {
+                Text(
+                    text = state.statusText,
+                    fontSize = 12.sp,
+                    color = Color.Gray
+                )
+            }
+
+            state.errorMessage?.let { err ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF3E1A1A)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = err,
+                        color = Color(0xFFFF8A80),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            state.exportSuccessMessage?.let { msg ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1B3B2B)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        color = Color(0xFFA5D6A7),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            state.result?.let { res ->
+                ExportButtonsRow(
+                    onExportGp5 = { viewModel.exportGuitarPro5() },
+                    onExportMidi = { viewModel.exportFlStudioMidi() }
+                )
+
+                val tabs = listOf(
+                    "Аккорды (${res.chords.size})",
+                    "Табулатура",
+                    "Текст (${res.lyrics.size})"
+                )
+
+                TabRow(selectedTabIndex = selectedTab) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            text = { Text(title, fontSize = 13.sp) }
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
+                        0 -> ChordsTabContent(res)
+                        1 -> AsciiTabContent(res)
+                        2 -> LyricsTabContent(res)
+                    }
                 }
             }
         }
