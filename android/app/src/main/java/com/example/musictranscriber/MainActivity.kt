@@ -1,6 +1,7 @@
 package com.example.musictranscriber
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -88,6 +90,49 @@ fun MusicTranscriberScreen() {
 
     var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordedFile by remember { mutableStateOf<File?>(null) }
+    suspend fun downloadAndSaveToDownloads(fileType: String, fileName: String, mimeType: String): Result<String> {
+        return withContext(Dispatchers.IO) {
+            try {
+                // 1. Скачиваем во временный кэш приложения (всегда разрешено на любом Android)
+                val tempFile = File(context.cacheDir, fileName)
+                val ok = ApiClient.downloadResultFile(serverUrl, activeTaskId, fileType, tempFile)
+                if (!ok || !tempFile.exists() || tempFile.length() == 0L) {
+                    return@withContext Result.failure(Exception("Сервер вернул пустой файл"))
+                }
+
+                // 2. Переносим в системную папку Загрузки через MediaStore (Android 10+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return@withContext Result.failure(Exception("Не удалось создать запись в MediaStore"))
+
+                    resolver.openOutputStream(uri)?.use { out ->
+                        tempFile.inputStream().use { input -> input.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                    val destFile = File(downloadsDir, fileName)
+                    tempFile.copyTo(destFile, overwrite = true)
+                }
+
+                tempFile.delete()
+                Result.success(fileName)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
     fun checkServerNow() {
         scope.launch {
             serverPingStatus = "Проверка..."
@@ -338,16 +383,16 @@ fun MusicTranscriberScreen() {
                     Button(
                         onClick = {
                             scope.launch {
-                                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                                val dest = File(downloadsDir, "Soundtrack_${activeTaskId.take(8)}.gp5")
-                                val ok = withContext(Dispatchers.IO) {
-                                    ApiClient.downloadResultFile(serverUrl, activeTaskId, "gp5", dest)
+                                val res = downloadAndSaveToDownloads(
+                                    fileType = "gp5",
+                                    fileName = "Soundtrack_${activeTaskId.take(8)}.gp5",
+                                    mimeType = "application/octet-stream"
+                                )
+                                res.onSuccess { name ->
+                                    Toast.makeText(context, "Сохранено в Загрузки: $name", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, "Ошибка GP5: ${err.message}", Toast.LENGTH_LONG).show()
                                 }
-                                Toast.makeText(
-                                    context,
-                                    if (ok) "Сохранено в Загрузки: ${dest.name}" else "Ошибка скачивания GP5",
-                                    Toast.LENGTH_LONG
-                                ).show()
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -359,16 +404,16 @@ fun MusicTranscriberScreen() {
                     Button(
                         onClick = {
                             scope.launch {
-                                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                                val dest = File(downloadsDir, "Soundtrack_${activeTaskId.take(8)}.mid")
-                                val ok = withContext(Dispatchers.IO) {
-                                    ApiClient.downloadResultFile(serverUrl, activeTaskId, "mid", dest)
+                                val res = downloadAndSaveToDownloads(
+                                    fileType = "mid",
+                                    fileName = "Soundtrack_${activeTaskId.take(8)}.mid",
+                                    mimeType = "audio/midi"
+                                )
+                                res.onSuccess { name ->
+                                    Toast.makeText(context, "Сохранено в Загрузки: $name", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, "Ошибка MID: ${err.message}", Toast.LENGTH_LONG).show()
                                 }
-                                Toast.makeText(
-                                    context,
-                                    if (ok) "Сохранено в Загрузки: ${dest.name}" else "Ошибка скачивания MIDI",
-                                    Toast.LENGTH_LONG
-                                ).show()
                             }
                         },
                         modifier = Modifier.weight(1f)
